@@ -19,7 +19,7 @@
   - `//base:vllm_base_test`: PASSED in 0.0s
   - `//opt:vllm_opt_test`: PASSED in 0.0s
 - `bazel build --disk_cache="$HOME/.cache/rattle-bazel-disk-cache" --jobs=2 //:vllm_bridge //:libvllm_rattle.so`: succeeded in 1.68s.
-- Duplicate scan (`python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra .../rattle_opt`): **0** duplicates.
+- Duplicate scan (`python3 $RATTLE_DSP/docs/dsp/tools/dup_scan.py --min 2 --extra .../rattle_opt`): **0** duplicates.
 - Planted-bug checks:
   - `base`: `exponent = 0x71;` -> `exponent = 0x70;` -> `//base:vllm_base_test` FAILED TO BUILD (caught by prover); restored -> PASSED.
   - `opt`: `let shift: u32 = lz - 21;` -> `let shift: u32 = lz - 20;` -> `//opt:vllm_opt_test` FAILED TO BUILD (caught at `man = 1, lz = 31, shift = 11`); restored -> PASSED.

@@ -3,7 +3,7 @@
 ## 1. Repository & Policy Rules
 - **Upstream repository:** `vllm-project/vllm`
 - **Default / PR base branch:** `main`
-- **Checkout directory:** `/home/offlineartisan/code/rattle-scratchpad/vllm`
+- **Checkout directory:** `<repo>`
 - **Branch layout:**
   - `rattle-opt`: contains `rattle_opt/` (Rattle proofs, C/C++ FFI harness, target sheet, flow ledger). Never merged into upstream PR branch.
   - Topic branch (`perf/fp16-to-float-branchless`): clean native C++ patch branched directly off `upstream/main`.
