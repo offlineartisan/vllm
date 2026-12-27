@@ -1,0 +1,67 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use log2, suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use get_elem_to_get_or, get_or_set_step
+from Rattle.vllm_base.specs use fp16_exp, fp16_man, fp16_sign, fp16_subnorm_bits, fp16_to_f32_spec
+from Rattle.vllm_opt.crate.needs use
+    fp16_to_f32_bits_opt-overflow_sub-shift-goal,
+    fp16_to_f32_bits_opt-returns-goal
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, inl, inr, length, ltb, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.Bits use bit_and-le_right, bit_or-zero, log2_self-le, lt-log2_self, two-pow-le-two-pow, two-pow-pos
+from native.List use elements, get_or, lengths
+from std.Path use refl
+
+pub ruleset default_tactic = (auto, elements, lengths, get_elem_to_get_or, get_or_set_step)
+
+log2_lt10 : (n : ℕ) → 0 < n → n < 1024 → log2 n ≤ 9
+log2_lt10 n pos lt =
+  let cases : (log2 n ≤ 9) ⊎ (10 ≤ log2 n) = omega in
+  elim cases [
+    inl ok ↦ ok
+  | inr big ↦ absurd (omega (log2_self-le n pos, two-pow-le-two-pow 10 (log2 n) big))
+  ]
+
+pub fp16_to_f32_bits_opt-overflow_sub-shift {𝓁} : fp16_to_f32_bits_opt-overflow_sub-shift-goal {𝓁}
+fp16_to_f32_bits_opt-overflow_sub-shift known =
+  let hman_lt : known.man.result < 1024 = omega (known.man.is, bit_and-le_right known.h.result 1023) in
+  let hman_pos : 0 < known.man.result = omega known.if-man-eq0.is in
+  let hk : log2 known.man.result ≤ 9 = log2_lt10 known.man.result hman_pos hman_lt in
+  let hlz : log2 known.man.result + 1 + known.leading_zeros-lz.result ≡ 32 =
+    known.leading_zeros-lz.ensures.value.above_one hman_pos in
+  omega (hk, hlz)
+
+pub fp16_to_f32_bits_opt-returns {𝓁} : fp16_to_f32_bits_opt-returns-goal {𝓁}
+fp16_to_f32_bits_opt-returns known =
+  elim known.if-exponent-eq31.branch [
+    inl arm31 ↦
+      elim arm31.if-man-ne0.branch [
+        inl nan_arm ↦ grind (known.h.is, known.sign.is, known.exponent.is, known.man.is, arm31, nan_arm)
+      | inr inf_arm ↦ grind (known.h.is, known.sign.is, known.exponent.is, known.man.is, arm31, inf_arm)
+      ]
+  | inr not31 ↦
+      elim not31.if-exponent-eq0.branch [
+        inl arm0 ↦
+          elim arm0.if-man-eq0.branch [
+            inl zero_arm ↦ grind (known.h.is, known.sign.is, known.exponent.is, known.man.is, not31, arm0, zero_arm)
+          | inr sub_arm ↦
+              let hman_lt : known.man.result < 1024 = omega (known.man.is, bit_and-le_right known.h.result 1023) in
+              let hman_pos : 0 < known.man.result = omega sub_arm.if-man-eq0.is in
+              let hk : log2 known.man.result ≤ 9 = log2_lt10 known.man.result hman_pos hman_lt in
+              let hlz : log2 known.man.result + 1 + sub_arm.leading_zeros-lz.result ≡ 32 =
+                sub_arm.leading_zeros-lz.ensures.value.above_one hman_pos in
+              let hman_eq : known.man.result ≡ fp16_man known.args.fp16 = grind (known.h.is, known.man.is) in
+              let hshift_eq : sub_arm.shift.result + 13 ≡ 23 - log2 (fp16_man known.args.fp16) =
+                grind (sub_arm.shift.is, hlz, hk, hman_eq) in
+              let hexp_eq : sub_arm.exp.result ≡ 103 + log2 (fp16_man known.args.fp16) =
+                grind (sub_arm.exp.is, sub_arm.shift.is, hlz, hk, hman_eq) in
+              grind (known.h.is, known.sign.is, known.exponent.is, known.man.is, not31, arm0, sub_arm, hman_eq, hshift_eq, hexp_eq)
+          ]
+      | inr norm_arm ↦
+          grind (known.h.is, known.sign.is, known.exponent.is, known.man.is, not31, norm_arm)
+      ]
+  ]

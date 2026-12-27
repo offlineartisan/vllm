@@ -1,0 +1,39 @@
+-- SPDX-License-Identifier: MIT
+from Prim.Native.Nat use log2, suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, length, ltb, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from std.Path use refl
+
+abbrev pub fp16_sign : ℕ → ℕ
+fp16_sign h = bit_and (h / 32768) 1
+
+abbrev pub fp16_exp : ℕ → ℕ
+fp16_exp h = bit_and (h / 1024) 31
+
+abbrev pub fp16_man : ℕ → ℕ
+fp16_man h = bit_and h 1023
+
+abbrev pub fp16_subnorm_bits : ℕ → ℕ → ℕ
+fp16_subnorm_bits sign man =
+  let k : ℕ = log2 man in
+  let exp : ℕ = 103 + k in
+  let frac : ℕ = bit_and ((man * 2 ^ (23 - k)) % 4294967296) 8388607 in
+  bit_or (bit_or ((sign * 2147483648) % 4294967296) ((exp * 8388608) % 4294967296)) frac
+
+abbrev pub fp16_to_f32_spec : ℕ → ℕ
+fp16_to_f32_spec h =
+  let sign : ℕ = fp16_sign h in
+  let exp : ℕ = fp16_exp h in
+  let man : ℕ = fp16_man h in
+  cond (eqb exp 31)
+    (cond (eqb man 0)
+      (bit_or ((sign * 2147483648) % 4294967296) 2139095040)
+      2147483647)
+    (cond (eqb exp 0)
+      (cond (eqb man 0)
+        ((sign * 2147483648) % 4294967296)
+        (fp16_subnorm_bits sign man))
+      (bit_or
+        (bit_or ((sign * 2147483648) % 4294967296) (((exp + 112) * 8388608) % 4294967296))
+        ((man * 8192) % 4294967296)))

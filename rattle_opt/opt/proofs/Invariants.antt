@@ -1,0 +1,18 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.vllm_base.specs use fp16_to_f32_spec
+from Rattle.vllm_opt.crate.given use fp16_to_f32_batch_opt-given
+from RattleGenerated.Prelude use
+    List, length, ℕ, ◌<◌, ◌-◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub fp16_to_f32_batch_opt {𝓁} : fp16_to_f32_batch_opt-given {𝓁, _}
+fp16_to_f32_batch_opt = record {
+  loop-i = λ now.
+    (now.i ≤ length now.inp.now) ×
+    (length now.out.old ≡ length now.inp.now) ×
+    ((j : ℕ) → j < now.i → get_or now.out.old j 0 ≡ fp16_to_f32_spec (get_or now.inp.now j 0));
+  loop-i-measure = λ now. length now.inp - now.i;
+}

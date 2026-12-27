@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting paired `*_base` and `*_opt` proved Rattle kernels for vLLM `float_convert.hpp`.
+
+use vllm_base::{fp16_to_f32_batch_base, fp16_to_f32_bits_base};
+use vllm_opt::{fp16_to_f32_batch_opt, fp16_to_f32_bits_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vllm_fp16_to_f32_bits_base(fp16: u16) -> u32 {
+    fp16_to_f32_bits_base(fp16)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vllm_fp16_to_f32_bits_opt(fp16: u16) -> u32 {
+    fp16_to_f32_bits_opt(fp16)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vllm_fp16_to_f32_batch_base(inp: &[u16], out: &mut [u32]) {
+    if inp.len() != out.len() {
+        return;
+    }
+    fp16_to_f32_batch_base(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vllm_fp16_to_f32_batch_opt(inp: &[u16], out: &mut [u32]) {
+    if inp.len() != out.len() {
+        return;
+    }
+    fp16_to_f32_batch_opt(inp, out);
+}

@@ -1,0 +1,178 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use log2, suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use get_elem_to_get_or, get_or_set_step
+from Rattle.vllm_base.crate.needs use
+    fp16_to_f32_bits_base-loop-msb-init-goal,
+    fp16_to_f32_bits_base-loop-msb-preserved-goal,
+    fp16_to_f32_bits_base-returns-goal
+from Rattle.vllm_base.specs use fp16_exp, fp16_man, fp16_sign, fp16_subnorm_bits, fp16_to_f32_spec
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, inl, inr, length, ltb, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.Bits use
+    bit_and-le_right, bit_and-two-pow, bit_or-zero, log2_self-le, lt-log2_self,
+    test_bit_def, two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.List use elements, get_or, lengths
+from native.Nat use pow-add, pow-suc
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, elements, lengths, get_elem_to_get_or, get_or_set_step)
+
+-- Helper: `man < 1024` with `0 < man` implies `log2 man ≤ 9`.
+log2_lt10 : (n : ℕ) → 0 < n → n < 1024 → log2 n ≤ 9
+log2_lt10 n pos lt =
+  let cases : (log2 n ≤ 9) ⊎ (10 ≤ log2 n) = omega in
+  elim cases [
+    inl ok ↦ ok
+  | inr big ↦ absurd (omega (log2_self-le n pos, two-pow-le-two-pow 10 (log2 n) big))
+  ]
+
+-- Helper: `2 ^ p ≤ n` and `n < 2 ^ suc p` implies `log2 n ≡ p`.
+log2_unique : (p n : ℕ) → 2 ^ p ≤ n → n < 2 ^ suc p → log2 n ≡ p
+log2_unique p n lo hi =
+  let pos : 0 < n = omega (two-pow-pos p) in
+  let c1 : (log2 n < p) ⊎ (p ≤ log2 n) = omega in
+  let c2 : (p < log2 n) ⊎ (log2 n ≤ p) = omega in
+  elim c1 [
+    inl lt ↦ absurd (omega (lt-log2_self n, two-pow-le-two-pow (suc (log2 n)) p lt))
+  | inr ge ↦ elim c2 [
+      inl gt ↦ absurd (omega (log2_self-le n pos, two-pow-le-two-pow (suc p) (log2 n) gt))
+    | inr le ↦ omega
+    ]
+  ]
+
+-- Helper: `bit_and m 4194304` detects bit 22 for `m < 8388608`.
+bit22_cases : (m : ℕ) → m < 8388608 → ((bit_and m 4194304 ≡ 0) × (m < 4194304)) ⊎ ((bit_and m 4194304 ≡ 4194304) × (4194304 ≤ m))
+bit22_cases m hm =
+  let e1 : bit_and m 4194304 ≡ cond (eqb (m / 4194304 % 2) 1) 4194304 0 =
+    bit_and-two-pow 22 m ∙ ap (λ b. cond b 4194304 0) (test_bit_def m 22) in
+  let c : (m < 4194304) ⊎ (4194304 ≤ m) = omega in
+  elim c [
+    inl lt ↦ inl (grind (e1), lt)
+  | inr ge ↦ inr (grind (e1), ge)
+  ]
+
+-- Helper: `m = man * 2 ^ d` shifted left by 1 equals `man * 2 ^ (d + 1)`.
+shift_step : (man d : ℕ) → man * 2 ^ d * 2 ≡ man * 2 ^ suc d
+shift_step man d = omega (pow-suc 2 d)
+
+-- Helper: when `8388608 ≤ man * 2 ^ (126 - e) < 16777216` and `103 ≤ e ≤ 113`, `e ≡ 103 + log2 man`.
+exp_eq_log2 : (man e : ℕ) → 103 ≤ e → e ≤ 113 → 8388608 ≤ man * 2 ^ (126 - e) → man * 2 ^ (126 - e) < 16777216 → e ≡ 103 + log2 man
+exp_eq_log2 man e hlo hhi mlo mhi =
+  let d : ℕ = 126 - e in
+  let p : ℕ = e - 103 in
+  let hp : p + d ≡ 23 = omega in
+  let h23 : 2 ^ p * 2 ^ d ≡ 8388608 = sym (pow-add 2 p d) ∙ ap (λ x. 2 ^ x) hp in
+  let hp24 : suc p + d ≡ 24 = omega in
+  let h24 : 2 ^ suc p * 2 ^ d ≡ 16777216 = sym (pow-add 2 (suc p) d) ∙ ap (λ x. 2 ^ x) hp24 in
+  let pd : 0 < 2 ^ d = two-pow-pos d in
+  let clo : (2 ^ p ≤ man) ⊎ (man < 2 ^ p) = omega in
+  let lo : 2 ^ p ≤ man =
+    elim clo [
+      inl ok ↦ ok
+    | inr bad ↦ absurd (grind (h23, mlo, pd, bad))
+    ] in
+  let chi : (man < 2 ^ suc p) ⊎ (2 ^ suc p ≤ man) = omega in
+  let hi : man < 2 ^ suc p =
+    elim chi [
+      inl ok ↦ ok
+    | inr bad ↦ absurd (grind (h24, mhi, pd, bad))
+    ] in
+  omega (log2_unique p man lo hi)
+
+pub fp16_to_f32_bits_base-loop-msb-init {𝓁} : fp16_to_f32_bits_base-loop-msb-init-goal {𝓁}
+fp16_to_f32_bits_base-loop-msb-init known =
+  let man : ℕ = bit_and known.h.result 1023 in
+  let hman_lt : man < 1024 = omega (bit_and-le_right known.h.result 1023) in
+  let hman_pos : 0 < man = grind (known.h.is, known.mantissa.is, known.if-mantissa-ne0-then-exponent-eq0.is, hman_lt) in
+  let hk : log2 man ≤ 9 = log2_lt10 man hman_pos hman_lt in
+  grind (known.h.is, known.sign.is, known.mantissa.is, hk, hman_pos, hman_lt)
+
+pub fp16_to_f32_bits_base-loop-msb-preserved {𝓁} : fp16_to_f32_bits_base-loop-msb-preserved-goal {𝓁}
+fp16_to_f32_bits_base-loop-msb-preserved known =
+  let inv = known.loop-msb.invariant in
+  let man : ℕ = fp16_man known.args.fp16 in
+  let m : ℕ = known.loop-msb.mantissa in
+  let e : ℕ = known.loop-msb.exponent in
+  let hm_lt : m < 8388608 = inv.6 known.loop-msb-test.is in
+  let hm_eq : m ≡ man * 2 ^ (126 - e) = inv.5 in
+  let he_lo : 103 + log2 man ≤ e = inv.3 in
+  let he_hi : e ≤ 113 = inv.4 in
+  let hm2_eq : known.mantissa-2.result ≡ man * 2 ^ (126 - known.exponent-2.result) =
+    let s1 : m * 2 ≡ man * 2 ^ (126 - e) * 2 = ap (λ x. x * 2) hm_eq in
+    let s2 : man * 2 ^ (126 - e) * 2 ≡ man * 2 ^ suc (126 - e) = shift_step man (126 - e) in
+    let s3 : suc (126 - e) ≡ 126 - known.exponent-2.result = omega (known.exponent-2.is, he_lo, he_hi) in
+    grind (known.mantissa-2.is, hm_lt, s1, s2, s3) in
+  elim (bit22_cases m hm_lt) [
+    inl lo_arm ↦
+      let hmsb0 : known.msb.result ≡ 0 = known.msb.is ∙ lo_arm.0 in
+      let hlo_lt : m < 4194304 = lo_arm.1 in
+      let hlo_m2 : known.mantissa-2.result < 8388608 = grind (known.mantissa-2.is, hlo_lt) in
+      let hnot_e : ¬ (e ≡ 103 + log2 man) = λ eq.
+        let d : ℕ = 126 - e in
+        let hp : log2 man + d ≡ 23 = omega eq in
+        let h8 : 2 ^ log2 man * 2 ^ d ≡ 8388608 = sym (pow-add 2 (log2 man) d) ∙ ap (λ x. 2 ^ x) hp in
+        let hlb : 2 ^ log2 man ≤ man = log2_self-le man inv.0 in
+        absurd (grind (hm_eq, h8, hlb, two-pow-pos d, hm_lt)) in
+      grind (inv, known.msb.is, known.mantissa-2.is, known.exponent-2.is, hmsb0, hlo_m2, hm2_eq, hnot_e)
+  | inr hi_arm ↦
+      let hmsb1 : known.msb.result ≡ 4194304 = known.msb.is ∙ hi_arm.0 in
+      let hhi_ge : 4194304 ≤ m = hi_arm.1 in
+      let hm2_lo : 8388608 ≤ known.mantissa-2.result = grind (known.mantissa-2.is, hhi_ge, hm_lt) in
+      let hm2_hi : known.mantissa-2.result < 16777216 = grind (known.mantissa-2.is, hm_lt) in
+      let he_gt103 : 104 ≤ e =
+        let c : (e ≡ 103) ⊎ (104 ≤ e) = omega he_lo in
+        elim c [
+          inl eq103 ↦
+            let hm23 : m ≡ man * 8388608 = hm_eq ∙ ap (λ x. man * 2 ^ (126 - x)) eq103 in
+            absurd (grind (hm23, hm_lt, inv.0))
+        | inr gt ↦ gt
+        ] in
+      let he2_lo : 103 ≤ known.exponent-2.result = omega (known.exponent-2.is, he_gt103) in
+      let he2_hi : known.exponent-2.result ≤ 113 = omega (known.exponent-2.is, he_hi) in
+      let he2_eq : known.exponent-2.result ≡ 103 + log2 man =
+        exp_eq_log2 man known.exponent-2.result he2_lo he2_hi
+          (rw (← hm2_eq) hm2_lo) (rw (← hm2_eq) hm2_hi) in
+      grind (inv, known.msb.is, known.mantissa-2.is, known.exponent-2.is, hmsb1, hm2_lo, hm2_eq, he2_eq)
+  ]
+
+pub fp16_to_f32_bits_base-returns {𝓁} : fp16_to_f32_bits_base-returns-goal {𝓁}
+fp16_to_f32_bits_base-returns known =
+  elim known.if-exponent-eq31.branch [
+    inl arm31 ↦
+      elim arm31.if-mantissa-ne0.branch [
+        inl nan_arm ↦ grind (known.h.is, known.sign.is, known.exponent.is, known.mantissa.is, arm31, nan_arm)
+      | inr inf_arm ↦
+          let hman0 : fp16_man known.args.fp16 ≡ 0 =
+            let hlt : fp16_man known.args.fp16 < 1024 = omega (bit_and-le_right known.args.fp16 1023) in
+            grind (known.h.is, known.mantissa.is, inf_arm.if-mantissa-ne0.is, hlt) in
+          let hsign0 : bit_and (known.args.fp16 / 32768) 1 * 2147483648 % 4294967296 ≡ known.sign.result * 2147483648 % 4294967296 =
+            grind (known.h.is, known.sign.is) in
+          grind (known.h.is, known.sign.is, known.exponent.is, known.mantissa.is, arm31, inf_arm, hman0, hsign0, bit_or-zero)
+      ]
+  | inr not31 ↦
+      elim not31.if-exponent-eq0.branch [
+        inl arm0 ↦
+          elim arm0.if-mantissa-ne0-then-exponent-eq0.branch [
+            inl sub_arm ↦
+              let inv = sub_arm.loop-msb.invariant in
+              let hmsb_pos : 0 < sub_arm.loop-msb.msb = omega sub_arm.loop-msb-test.is in
+              let he_eq : sub_arm.loop-msb.exponent ≡ 103 + log2 (fp16_man known.args.fp16) = (inv.7 hmsb_pos).1 in
+              let hd_eq : 126 - sub_arm.loop-msb.exponent ≡ 23 - log2 (fp16_man known.args.fp16) = omega he_eq in
+              let hm_eq : sub_arm.loop-msb.mantissa ≡ fp16_man known.args.fp16 * 2 ^ (23 - log2 (fp16_man known.args.fp16)) =
+                inv.5 ∙ ap (λ x. fp16_man known.args.fp16 * 2 ^ x) hd_eq in
+              grind (known.h.is, known.sign.is, known.exponent.is, known.mantissa.is, not31, arm0, sub_arm, inv, he_eq, hm_eq)
+          | inr zero_arm ↦
+              let hlt : fp16_man known.args.fp16 < 1024 = omega (bit_and-le_right known.args.fp16 1023) in
+              let hman0 : fp16_man known.args.fp16 ≡ 0 =
+                grind (known.h.is, known.mantissa.is, zero_arm.if-mantissa-ne0-then-exponent-eq0.is, hlt) in
+              grind (known.h.is, known.sign.is, known.exponent.is, known.mantissa.is, not31, arm0, zero_arm, hman0, bit_or-zero)
+          ]
+      | inr norm_arm ↦
+          grind (known.h.is, known.sign.is, known.exponent.is, known.mantissa.is, not31, norm_arm)
+      ]
+  ]

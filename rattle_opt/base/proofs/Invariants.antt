@@ -1,0 +1,36 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use log2, suc, zero
+from Rattle.vllm_base.crate.given use fp16_to_f32_batch_base-given, fp16_to_f32_bits_base-given
+from Rattle.vllm_base.specs use fp16_man, fp16_to_f32_spec
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, cond, eqb, false, length, ltb, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub fp16_to_f32_bits_base {𝓁} : fp16_to_f32_bits_base-given {𝓁, _}
+fp16_to_f32_bits_base = record {
+  loop-msb = λ now.
+    let man : ℕ = fp16_man now.args.fp16 in
+    let k : ℕ = log2 man in
+    (0 < man) ×
+    (man < 1024) ×
+    (now.sign ≡ bit_and (now.args.fp16 / 32768) 1) ×
+    (103 + k ≤ now.exponent) ×
+    (now.exponent ≤ 113) ×
+    (now.mantissa ≡ man * 2 ^ (126 - now.exponent)) ×
+    (now.msb ≡ 0 → now.mantissa < 8388608) ×
+    (0 < now.msb → (8388608 ≤ now.mantissa) × (now.exponent ≡ 103 + k));
+  loop-msb-measure = λ now. (now.exponent - 103) * 2 + cond (eqb now.msb 0) 1 0;
+}
+
+abbrev pub fp16_to_f32_batch_base {𝓁} : fp16_to_f32_batch_base-given {𝓁, _}
+fp16_to_f32_batch_base = record {
+  loop-i = λ now.
+    (now.i ≤ length now.inp.now) ×
+    (length now.out.old ≡ length now.inp.now) ×
+    ((j : ℕ) → j < now.i → get_or now.out.old j 0 ≡ fp16_to_f32_spec (get_or now.inp.now j 0));
+  loop-i-measure = λ now. length now.inp - now.i;
+}

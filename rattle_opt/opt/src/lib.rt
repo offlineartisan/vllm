@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Branchless `leading_zeros` FP16 -> FP32 bit-pattern kernels (`vllm_opt`).
+//!
+//! Proves exact `Regime A` (0-bit diff) equality with `vllm_base::fp16_to_f32_bits_base`
+//! (`vllm_base.specs.fp16_to_f32_spec`) over ALL 65,536 `u16` inputs, replacing the
+//! data-dependent subnormal shift loop with `u32::leading_zeros`.
+
+ghost { from Rattle.vllm_base.specs use fp16_to_f32_spec };
+ghost { from native.List use get_or };
+
+/// Branchless subnormal normalization using `u32::leading_zeros`.
+#[inline(always)]
+pub fn fp16_to_f32_bits_opt(fp16: u16) -> u32
+    ensures { result ≡ fp16_to_f32_spec fp16 }
+{
+    let h: u32 = fp16 as u32;
+    let sign: u32 = (h >> 15) & 1;
+    let exponent: u32 = (h >> 10) & 0x1f;
+    let man: u32 = h & 0x3ff;
+    if exponent == 0x1f {
+        if man != 0 {
+            0x7fffffff
+        } else {
+            (sign << 31) | 0x7f800000
+        }
+    } else if exponent == 0 {
+        if man == 0 {
+            sign << 31
+        } else {
+            let lz: u32 = man.leading_zeros();
+            let shift: u32 = lz - 21;
+            let exp: u32 = 0x71 - shift;
+            let frac: u32 = (man << (shift + 13)) & 0x7fffff;
+            (sign << 31) | (exp << 23) | frac
+        }
+    } else {
+        (sign << 31) | ((exponent + 0x70) << 23) | (man << 13)
+    }
+}
+
+/// Batch branchless conversion over slices.
+pub fn fp16_to_f32_batch_opt(inp: &[u16], out: &mut [u32])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+    ensures { (i : ℕ) → i < length inp.now → get_or out.new i 0 ≡ fp16_to_f32_spec (get_or inp.now i 0) }
+{
+    let n = inp.len();
+    let mut i: usize = 0;
+    while i < n {
+        out[i] = fp16_to_f32_bits_opt(inp[i]);
+        i = i + 1;
+    }
+}
+
+#[test]
+fn test_fp16_edge_cases() {
+    assert_eq!(fp16_to_f32_bits_opt(0x0000), 0x00000000);
+    assert_eq!(fp16_to_f32_bits_opt(0x8000), 0x80000000);
+    assert_eq!(fp16_to_f32_bits_opt(0x0001), 0x33800000);
+    assert_eq!(fp16_to_f32_bits_opt(0x8001), 0xb3800000);
+    assert_eq!(fp16_to_f32_bits_opt(0x03ff), 0x387fc000);
+    assert_eq!(fp16_to_f32_bits_opt(0x0400), 0x38800000);
+    assert_eq!(fp16_to_f32_bits_opt(0x3c00), 0x3f800000);
+    assert_eq!(fp16_to_f32_bits_opt(0xc000), 0xc0000000);
+    assert_eq!(fp16_to_f32_bits_opt(0x7bff), 0x477fe000);
+    assert_eq!(fp16_to_f32_bits_opt(0x7c00), 0x7f800000);
+    assert_eq!(fp16_to_f32_bits_opt(0xfc00), 0xff800000);
+    assert_eq!(fp16_to_f32_bits_opt(0x7c01), 0x7fffffff);
+    assert_eq!(fp16_to_f32_bits_opt(0xffff), 0x7fffffff);
+}
